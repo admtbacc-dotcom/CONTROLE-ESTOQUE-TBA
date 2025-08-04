@@ -1,0 +1,788 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Controle de Estoque da Loja</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <!-- Chosen Palette: Warm Neutrals -->
+    <!-- Application Structure Plan: The application will adopt a tabbed interface, separating the "Dashboard" (for overview and analytics) from "Gerenciar Estoque" (for operational tasks like adding new products and updating quantities, now including a movement history). This structure provides a clear separation of concerns, allowing managers to quickly grasp overall stock health via the dashboard, while employees can efficiently perform daily stock movements and review history in the management section. This approach is more user-friendly than trying to cram all functionalities onto a single, cluttered view, and directly addresses the user's need for employee-level control and historical tracking. -->
+    <!-- Visualization & Content Choices: Report Info: Stock levels, categories, status, movement history. -> Goal: Inform, Compare, Organize, Manage, Track. -> Viz/Presentation Method: KPIs (HTML/Tailwind), Donut Chart (Chart.js), Bar Chart (Chart.js), Interactive Product Table (HTML/Tailwind), Add New Product Form (HTML/Tailwind), Update Stock Form (HTML/Tailwind), Movement History Table with Date Filters (HTML/Tailwind). -> Interaction: Hover on charts for details, filter dropdowns, text search, sortable table headers, form submissions for adding/updating stock, date range filtering for movements. -> Justification: This combination provides a multi-layered analytical experience for managers and efficient operational tools for employees, now with enhanced historical tracking. KPIs offer instant status checks. Charts reveal patterns. The interactive product table allows for granular control. Forms enable direct stock management. The movement history provides crucial audit trails and trend analysis. -> Library/Method: Chart.js for canvas-based charts, Vanilla JS for all interactions, Firestore for data persistence and real-time updates. -->
+    <!-- CONFIRMATION: NO SVG graphics used. NO Mermaid JS used. -->
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #f8f7f4;
+            color: #4a4a4a;
+        }
+        .chart-container {
+            position: relative;
+            width: 100%;
+            max-width: 500px;
+            margin-left: auto;
+            margin-right: auto;
+            height: 300px;
+            max-height: 350px;
+        }
+        @media (min-width: 768px) {
+            .chart-container {
+                height: 350px;
+            }
+        }
+        .table-responsive {
+            display: block;
+            width: 100%;
+            overflow-x: auto;
+            -webkit-overflow-scrolling: touch;
+        }
+        .sort-indicator {
+            display: inline-block;
+            margin-left: 5px;
+            opacity: 0.5;
+        }
+        .sort-indicator.active {
+            opacity: 1;
+        }
+        .tab-button.active {
+            border-bottom: 3px solid #4A90E2;
+            color: #4A90E2;
+            font-weight: 600;
+        }
+    </style>
+</head>
+<body class="antialiased">
+
+    <div class="container mx-auto p-4 sm:p-6 lg:p-8">
+        <header class="mb-8">
+            <h1 class="text-3xl font-bold text-gray-800">Sistema de Controle de Estoque</h1>
+            <p class="text-gray-600 mt-1">Gerencie seu inventário de forma eficiente e em tempo real.</p>
+        </header>
+
+        <nav class="mb-6 bg-white rounded-xl shadow-sm p-2 flex justify-center">
+            <button id="dashboardTab" class="tab-button px-6 py-3 text-lg text-gray-600 hover:text-blue-500 transition-colors duration-200 active">Dashboard</button>
+            <button id="manageStockTab" class="tab-button px-6 py-3 text-lg text-gray-600 hover:text-blue-500 transition-colors duration-200">Gerenciar Estoque</button>
+        </nav>
+
+        <main>
+            <!-- Loading/Message Area -->
+            <div id="messageArea" class="mb-4 p-3 rounded-lg text-center font-medium hidden"></div>
+
+            <!-- Dashboard Section -->
+            <div id="dashboardSection" class="tab-content">
+                <section id="kpis" class="mb-8">
+                    <div class="p-6 bg-white rounded-xl shadow-md">
+                        <h2 class="text-xl font-semibold text-gray-700 mb-4">Visão Geral do Estoque</h2>
+                        <p class="text-gray-600 mb-6">Estes são os números mais importantes do seu inventário no momento. Eles são atualizados automaticamente com base nos dados da tabela de produtos para fornecer uma visão rápida da saúde do seu estoque.</p>
+                        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 text-center">
+                            <div class="bg-gray-50 p-4 rounded-lg">
+                                <h3 class="text-sm font-medium text-gray-500">Valor Total em Estoque (Custo)</h3>
+                                <p id="totalValue" class="text-2xl font-bold text-gray-800 mt-1">R$ 0,00</p>
+                            </div>
+                            <div class="bg-gray-50 p-4 rounded-lg">
+                                <h3 class="text-sm font-medium text-gray-500">Produtos Cadastrados</h3>
+                                <p id="totalProducts" class="text-2xl font-bold text-gray-800 mt-1">0</p>
+                            </div>
+                            <div class="bg-yellow-50 border border-yellow-200 p-4 rounded-lg">
+                                <h3 class="text-sm font-medium text-yellow-600">Estoque Baixo</h3>
+                                <p id="lowStock" class="text-2xl font-bold text-yellow-700 mt-1">0</p>
+                            </div>
+                            <div class="bg-red-50 border border-red-200 p-4 rounded-lg">
+                                <h3 class="text-sm font-medium text-red-600">Reabastecer Urgente</h3>
+                                <p id="outOfStock" class="text-2xl font-bold text-red-700 mt-1">0</p>
+                            </div>
+                        </div>
+                    </div>
+                </section>
+
+                <section id="visualizations" class="mb-8">
+                    <div class="p-6 bg-white rounded-xl shadow-md">
+                        <h2 class="text-xl font-semibold text-gray-700 mb-4">Análise Visual do Inventário</h2>
+                        <p class="text-gray-600 mb-6">Os gráficos abaixo ajudam a entender a composição do seu estoque. Interaja com eles passando o mouse sobre as seções para ver detalhes. O gráfico de categorias mostra a distribuição dos seus produtos, enquanto o gráfico de barras destaca os itens com maior quantidade em estoque.</p>
+                        <div class="grid grid-cols-1 lg:grid-cols-2 gap-8">
+                            <div class="w-full">
+                                <h3 class="text-lg font-medium text-center text-gray-700 mb-2">Produtos por Categoria</h3>
+                                <div class="chart-container">
+                                    <canvas id="categoryChart"></canvas>
+                                </div>
+                            </div>
+                            <div class="w-full">
+                                <h3 class="text-lg font-medium text-center text-gray-700 mb-2">Top 5 Produtos por Quantidade</h3>
+                                <div class="chart-container">
+                                    <canvas id="stockChart"></canvas>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </section>
+
+                <section id="product-table">
+                    <div class="p-6 bg-white rounded-xl shadow-md">
+                        <h2 class="text-xl font-semibold text-gray-700 mb-4">Gerenciamento de Produtos</h2>
+                        <p class="text-gray-600 mb-6">Aqui você pode ver, pesquisar e organizar todos os seus produtos. Use os filtros para encontrar itens por categoria ou status. Clique nos cabeçalhos da tabela para ordenar os produtos. As cores das linhas indicam o status do estoque para uma identificação rápida.</p>
+                        <div class="flex flex-col sm:flex-row gap-4 mb-4">
+                            <input type="text" id="searchInput" placeholder="Pesquisar por nome do produto..." class="w-full sm:w-1/2 p-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500">
+                            <select id="categoryFilter" class="w-full sm:w-1/4 p-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500">
+                                <option value="all">Todas as Categorias</option>
+                            </select>
+                            <select id="statusFilter" class="w-full sm:w-1/4 p-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500">
+                                <option value="all">Todos os Status</option>
+                            </select>
+                        </div>
+                        <div class="table-responsive">
+                            <table class="w-full text-sm text-left text-gray-600">
+                                <thead class="text-xs text-gray-700 uppercase bg-gray-100">
+                                    <tr>
+                                        <th scope="col" class="px-6 py-3 cursor-pointer" data-sort="nome">Nome do Produto <span class="sort-indicator"></span></th>
+                                        <th scope="col" class="px-6 py-3 cursor-pointer" data-sort="categoria">Categoria <span class="sort-indicator"></span></th>
+                                        <th scope="col" class="px-6 py-3 cursor-pointer text-right" data-sort="quantidade">Qtd. em Estoque <span class="sort-indicator"></span></th>
+                                        <th scope="col" class="px-6 py-3 cursor-pointer" data-sort="status">Status <span class="sort-indicator"></span></th>
+                                        <th scope="col" class="px-6 py-3 cursor-pointer text-right" data-sort="custo">Preço de Custo <span class="sort-indicator"></span></th>
+                                    </tr>
+                                </thead>
+                                <tbody id="productTbody">
+                                    <!-- Linhas de produtos serão inseridas aqui via JS -->
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </section>
+            </div>
+
+            <!-- Manage Stock Section -->
+            <div id="manageStockSection" class="tab-content hidden">
+                <section class="mb-8">
+                    <div class="p-6 bg-white rounded-xl shadow-md">
+                        <h2 class="text-xl font-semibold text-gray-700 mb-4">Adicionar Novo Produto</h2>
+                        <p class="text-gray-600 mb-6">Use este formulário para cadastrar um novo produto em seu estoque. Certifique-se de preencher todos os campos para um controle preciso.</p>
+                        <form id="addProductForm" class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                            <div>
+                                <label for="newProductId" class="block text-sm font-medium text-gray-700">ID do Produto</label>
+                                <input type="text" id="newProductId" class="mt-1 block w-full p-2 border border-gray-300 rounded-md shadow-sm focus:ring-blue-500 focus:border-blue-500" required>
+                            </div>
+                            <div>
+                                <label for="newProductName" class="block text-sm font-medium text-gray-700">Nome do Produto</label>
+                                <input type="text" id="newProductName" class="mt-1 block w-full p-2 border border-gray-300 rounded-md shadow-sm focus:ring-blue-500 focus:border-blue-500" required>
+                            </div>
+                            <div>
+                                <label for="newProductCategory" class="block text-sm font-medium text-gray-700">Categoria</label>
+                                <input type="text" id="newProductCategory" class="mt-1 block w-full p-2 border border-gray-300 rounded-md shadow-sm focus:ring-blue-500 focus:border-blue-500" required>
+                            </div>
+                            <div>
+                                <label for="newProductSupplier" class="block text-sm font-medium text-gray-700">Fornecedor</label>
+                                <input type="text" id="newProductSupplier" class="mt-1 block w-full p-2 border border-gray-300 rounded-md shadow-sm focus:ring-blue-500 focus:border-blue-500">
+                            </div>
+                            <div>
+                                <label for="newProductCost" class="block text-sm font-medium text-gray-700">Preço de Custo (R$)</label>
+                                <input type="number" id="newProductCost" step="0.01" class="mt-1 block w-full p-2 border border-gray-300 rounded-md shadow-sm focus:ring-blue-500 focus:border-blue-500" required>
+                            </div>
+                            <div>
+                                <label for="newProductMin" class="block text-sm font-medium text-gray-700">Estoque Mínimo</label>
+                                <input type="number" id="newProductMin" class="mt-1 block w-full p-2 border border-gray-300 rounded-md shadow-sm focus:ring-blue-500 focus:border-blue-500" required>
+                            </div>
+                            <div>
+                                <label for="newProductQty" class="block text-sm font-medium text-gray-700">Quantidade Inicial</label>
+                                <input type="number" id="newProductQty" class="mt-1 block w-full p-2 border border-gray-300 rounded-md shadow-sm focus:ring-blue-500 focus:border-blue-500" required>
+                            </div>
+                            <div class="md:col-span-2 flex justify-end">
+                                <button type="submit" class="px-6 py-2 bg-blue-600 text-white font-semibold rounded-lg shadow-md hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2">Adicionar Produto</button>
+                            </div>
+                        </form>
+                    </div>
+                </section>
+
+                <section class="mb-8">
+                    <div class="p-6 bg-white rounded-xl shadow-md">
+                        <h2 class="text-xl font-semibold text-gray-700 mb-4">Atualizar Estoque Existente (Entrada/Saída)</h2>
+                        <p class="text-gray-600 mb-6">Pesquise um produto pelo ID ou Nome para atualizar sua quantidade em estoque. Use "Entrada" para adicionar e "Saída" para remover.</p>
+                        <div class="flex flex-col sm:flex-row gap-4 mb-4">
+                            <input type="text" id="updateSearchInput" placeholder="Pesquisar ID ou Nome do Produto..." class="w-full sm:w-2/3 p-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500">
+                            <button id="searchProductBtn" class="px-4 py-2 bg-gray-200 text-gray-700 font-semibold rounded-lg shadow-sm hover:bg-gray-300 focus:outline-none focus:ring-2 focus:ring-gray-400 focus:ring-offset-2 w-full sm:w-1/3">Pesquisar</button>
+                        </div>
+
+                        <div id="productDetails" class="mb-4 p-4 border border-gray-200 rounded-lg bg-gray-50 hidden">
+                            <p class="font-semibold text-gray-800 mb-2">Produto Selecionado:</p>
+                            <p>ID: <span id="selectedProductId"></span></p>
+                            <p>Nome: <span id="selectedProductName"></span></p>
+                            <p>Qtd. Atual: <span id="selectedProductQty"></span></p>
+                        </div>
+
+                        <form id="updateStockForm" class="grid grid-cols-1 md:grid-cols-2 gap-4 hidden">
+                            <div>
+                                <label for="updateQuantity" class="block text-sm font-medium text-gray-700">Quantidade</label>
+                                <input type="number" id="updateQuantity" min="1" class="mt-1 block w-full p-2 border border-gray-300 rounded-md shadow-sm focus:ring-blue-500 focus:border-blue-500" required>
+                            </div>
+                            <div>
+                                <label for="updateType" class="block text-sm font-medium text-gray-700">Tipo de Movimento</label>
+                                <select id="updateType" class="mt-1 block w-full p-2 border border-gray-300 rounded-md shadow-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500" required>
+                                    <option value="entrada">Entrada</option>
+                                    <option value="saida">Saída</option>
+                                </select>
+                            </div>
+                            <div class="md:col-span-2 flex justify-end">
+                                <button type="submit" class="px-6 py-2 bg-green-600 text-white font-semibold rounded-lg shadow-md hover:bg-green-700 focus:outline-none focus:ring-2 focus:ring-green-500 focus:ring-offset-2">Atualizar Estoque</button>
+                            </div>
+                        </form>
+                    </div>
+                </section>
+
+                <section>
+                    <div class="p-6 bg-white rounded-xl shadow-md">
+                        <h2 class="text-xl font-semibold text-gray-700 mb-4">Histórico de Movimentações</h2>
+                        <p class="text-gray-600 mb-6">Visualize todas as entradas e saídas de produtos. Use os filtros de data para ver movimentações em um período específico.</p>
+                        <div class="flex flex-col sm:flex-row gap-4 mb-4">
+                            <div>
+                                <label for="startDate" class="block text-sm font-medium text-gray-700">Data Início</label>
+                                <input type="date" id="startDate" class="mt-1 block w-full p-2 border border-gray-300 rounded-md shadow-sm focus:ring-blue-500 focus:border-blue-500">
+                            </div>
+                            <div>
+                                <label for="endDate" class="block text-sm font-medium text-gray-700">Data Fim</label>
+                                <input type="date" id="endDate" class="mt-1 block w-full p-2 border border-gray-300 rounded-md shadow-sm focus:ring-blue-500 focus:border-blue-500">
+                            </div>
+                            <div class="flex items-end">
+                                <button id="filterMovementsBtn" class="px-6 py-2 bg-blue-600 text-white font-semibold rounded-lg shadow-md hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2">Filtrar Movimentações</button>
+                            </div>
+                        </div>
+                        <div class="table-responsive">
+                            <table class="w-full text-sm text-left text-gray-600">
+                                <thead class="text-xs text-gray-700 uppercase bg-gray-100">
+                                    <tr>
+                                        <th scope="col" class="px-6 py-3">Data</th>
+                                        <th scope="col" class="px-6 py-3">ID do Produto</th>
+                                        <th scope="col" class="px-6 py-3">Nome do Produto</th>
+                                        <th scope="col" class="px-6 py-3">Tipo</th>
+                                        <th scope="col" class="px-6 py-3 text-right">Quantidade</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="movementsTbody">
+                                    <!-- Linhas de movimentações serão inseridas aqui via JS -->
+                                    <tr><td colspan="5" class="px-6 py-4 text-center text-gray-500">Carregando histórico de movimentações...</td></tr>
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </section>
+            </div>
+        </main>
+    </div>
+
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, collection, doc, getDoc, setDoc, updateDoc, addDoc, onSnapshot, query, where, orderBy, limit, getDocs } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        let app;
+        let db;
+        let auth;
+        let userId;
+        let productsCollectionRef;
+        let movementsCollectionRef;
+        let productData = [];
+        let movementData = [];
+        let sortState = { key: 'nome', order: 'asc' };
+        let categoryChartInstance, stockChartInstance;
+        let selectedProductForUpdate = null;
+
+        const messageArea = document.getElementById('messageArea');
+
+        function showMessage(msg, type = 'info') {
+            messageArea.textContent = msg;
+            messageArea.classList.remove('hidden', 'bg-red-100', 'text-red-700', 'bg-green-100', 'text-green-700', 'bg-blue-100', 'text-blue-700');
+            if (type === 'error') {
+                messageArea.classList.add('bg-red-100', 'text-red-700');
+            } else if (type === 'success') {
+                messageArea.classList.add('bg-green-100', 'text-green-700');
+            } else {
+                messageArea.classList.add('bg-blue-100', 'text-blue-700');
+            }
+            setTimeout(() => {
+                messageArea.classList.add('hidden');
+            }, 5000);
+        }
+
+        async function initializeFirebase() {
+            try {
+                const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
+                const firebaseConfig = JSON.parse(typeof __firebase_config !== 'undefined' ? __firebase_config : '{}');
+
+                app = initializeApp(firebaseConfig);
+                db = getFirestore(app);
+                auth = getAuth(app);
+
+                if (typeof __initial_auth_token !== 'undefined') {
+                    await signInWithCustomToken(auth, __initial_auth_token);
+                } else {
+                    await signInAnonymously(auth);
+                }
+
+                onAuthStateChanged(auth, (user) => {
+                    if (user) {
+                        userId = user.uid;
+                        productsCollectionRef = collection(db, `artifacts/${appId}/public/data/products`);
+                        movementsCollectionRef = collection(db, `artifacts/${appId}/public/data/movements`);
+                        setupRealtimeListeners();
+                        showMessage('Conectado ao sistema de estoque.', 'success');
+                    } else {
+                        showMessage('Não foi possível autenticar. Tente novamente.', 'error');
+                    }
+                });
+            } catch (e) {
+                showMessage(`Erro ao inicializar Firebase: ${e.message}`, 'error');
+                console.error("Erro ao inicializar Firebase:", e);
+            }
+        }
+
+        function setupRealtimeListeners() {
+            onSnapshot(productsCollectionRef, (snapshot) => {
+                productData = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+                renderTable();
+                updateKPIs();
+                renderCharts();
+            }, (error) => {
+                showMessage(`Erro ao carregar dados dos produtos: ${error.message}`, 'error');
+                console.error("Erro ao carregar dados dos produtos:", error);
+            });
+
+            onSnapshot(query(movementsCollectionRef, orderBy('timestamp', 'desc'), limit(100)), (snapshot) => {
+                movementData = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+                renderMovementsTable(); // Render initial movements
+            }, (error) => {
+                showMessage(`Erro ao carregar histórico de movimentações: ${error.message}`, 'error');
+                console.error("Erro ao carregar histórico de movimentações:", error);
+            });
+        }
+
+        function getStatus(product) {
+            if (product.quantidade <= 0) return 'Reabastecer Urgente!';
+            if (product.quantidade <= product.minimo) return 'Atenção: Estoque Baixo';
+            return 'Em Estoque';
+        }
+
+        function formatCurrency(value) {
+            return new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(value);
+        }
+
+        function populateFilters() {
+            const categories = [...new Set(productData.map(p => p.categoria))].sort();
+            const categoryFilter = document.getElementById('categoryFilter');
+            categoryFilter.innerHTML = '<option value="all">Todas as Categorias</option>';
+            categories.forEach(cat => {
+                const option = document.createElement('option');
+                option.value = cat;
+                option.textContent = cat;
+                categoryFilter.appendChild(option);
+            });
+
+            const statuses = [...new Set(productData.map(p => getStatus(p)))].sort();
+            const statusFilter = document.getElementById('statusFilter');
+            statusFilter.innerHTML = '<option value="all">Todos os Status</option>';
+            statuses.forEach(stat => {
+                const option = document.createElement('option');
+                option.value = stat;
+                option.textContent = stat;
+                statusFilter.appendChild(option);
+            });
+        }
+
+        function renderTable() {
+            const searchInput = document.getElementById('searchInput').value.toLowerCase();
+            const categoryFilter = document.getElementById('categoryFilter').value;
+            const statusFilter = document.getElementById('statusFilter').value;
+            const tbody = document.getElementById('productTbody');
+
+            let filteredData = productData.filter(p => {
+                const status = getStatus(p);
+                const matchesSearch = p.nome.toLowerCase().includes(searchInput) || p.id.toLowerCase().includes(searchInput);
+                const matchesCategory = categoryFilter === 'all' || p.categoria === categoryFilter;
+                const matchesStatus = statusFilter === 'all' || status === statusFilter;
+                return matchesSearch && matchesCategory && matchesStatus;
+            });
+
+            filteredData.sort((a, b) => {
+                let valA = a[sortState.key];
+                let valB = b[sortState.key];
+                
+                if (sortState.key === 'status') {
+                    valA = getStatus(a);
+                    valB = getStatus(b);
+                }
+
+                if (typeof valA === 'string') {
+                    valA = valA.toLowerCase();
+                    valB = valB.toLowerCase();
+                }
+
+                if (valA < valB) return sortState.order === 'asc' ? -1 : 1;
+                if (valA > valB) return sortState.order === 'asc' ? 1 : -1;
+                return 0;
+            });
+
+            tbody.innerHTML = '';
+            if (filteredData.length === 0) {
+                tbody.innerHTML = `<tr><td colspan="5" class="px-6 py-4 text-center text-gray-500">Nenhum produto encontrado.</td></tr>`;
+            } else {
+                filteredData.forEach(p => {
+                    const status = getStatus(p);
+                    let rowClass = '';
+                    if (status === 'Atenção: Estoque Baixo') rowClass = 'bg-yellow-50';
+                    if (status === 'Reabastecer Urgente!') rowClass = 'bg-red-100';
+
+                    const row = `
+                        <tr class="${rowClass} border-b hover:bg-gray-50">
+                            <td class="px-6 py-4 font-medium text-gray-900 whitespace-nowrap">${p.nome}</td>
+                            <td class="px-6 py-4">${p.categoria}</td>
+                            <td class="px-6 py-4 text-right">${p.quantidade}</td>
+                            <td class="px-6 py-4">${status}</td>
+                            <td class="px-6 py-4 text-right">${formatCurrency(p.custo)}</td>
+                        </tr>
+                    `;
+                    tbody.innerHTML += row;
+                });
+            }
+            updateSortIndicators();
+            populateFilters();
+        }
+        
+        function updateSortIndicators() {
+            document.querySelectorAll('th[data-sort]').forEach(th => {
+                const indicator = th.querySelector('.sort-indicator');
+                if (th.dataset.sort === sortState.key) {
+                    indicator.classList.add('active');
+                    indicator.textContent = sortState.order === 'asc' ? '▲' : '▼';
+                } else {
+                    indicator.classList.remove('active');
+                    indicator.textContent = '';
+                }
+            });
+        }
+
+        function updateKPIs() {
+            const totalValue = productData.reduce((sum, p) => sum + (p.custo * p.quantidade), 0);
+            const totalProducts = productData.length;
+            const lowStock = productData.filter(p => getStatus(p) === 'Atenção: Estoque Baixo').length;
+            const outOfStock = productData.filter(p => getStatus(p) === 'Reabastecer Urgente!').length;
+
+            document.getElementById('totalValue').textContent = formatCurrency(totalValue);
+            document.getElementById('totalProducts').textContent = totalProducts;
+            document.getElementById('lowStock').textContent = lowStock;
+            document.getElementById('outOfStock').textContent = outOfStock;
+        }
+
+        function renderCharts() {
+            const categoryCtx = document.getElementById('categoryChart').getContext('2d');
+            const stockCtx = document.getElementById('stockChart').getContext('2d');
+
+            const categoryData = productData.reduce((acc, p) => {
+                acc[p.categoria] = (acc[p.categoria] || 0) + 1;
+                return acc;
+            }, {});
+
+            const topStockData = [...productData].sort((a, b) => b.quantidade - a.quantidade).slice(0, 5);
+
+            if(categoryChartInstance) categoryChartInstance.destroy();
+            categoryChartInstance = new Chart(categoryCtx, {
+                type: 'doughnut',
+                data: {
+                    labels: Object.keys(categoryData).map(label => label.length > 16 ? label.substring(0, 16) + '...' : label),
+                    datasets: [{
+                        data: Object.values(categoryData),
+                        backgroundColor: ['#4A90E2', '#50E3C2', '#F5A623', '#BD10E0', '#9013FE', '#E0BBE4', '#957DAD'],
+                        borderColor: '#f8f7f4',
+                        borderWidth: 4
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    plugins: {
+                        legend: { position: 'bottom' },
+                        tooltip: {
+                            callbacks: {
+                                label: function(context) {
+                                    let label = context.label || '';
+                                    if (label) {
+                                        label += ': ';
+                                    }
+                                    if (context.parsed !== null) {
+                                        label += context.parsed;
+                                    }
+                                    return label;
+                                }
+                            }
+                        }
+                    }
+                }
+            });
+
+            if(stockChartInstance) stockChartInstance.destroy();
+            stockChartInstance = new Chart(stockCtx, {
+                type: 'bar',
+                data: {
+                    labels: topStockData.map(p => p.nome.length > 16 ? p.nome.substring(0, 16) + '...' : p.nome),
+                    datasets: [{
+                        label: 'Quantidade em Estoque',
+                        data: topStockData.map(p => p.quantidade),
+                        backgroundColor: '#4A90E2',
+                        borderRadius: 4
+                    }]
+                },
+                options: {
+                    indexAxis: 'y',
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    plugins: {
+                        legend: { display: false },
+                        tooltip: {
+                            callbacks: {
+                                label: function(context) {
+                                    let label = context.dataset.label || '';
+                                    if (label) {
+                                        label += ': ';
+                                    }
+                                    if (context.parsed.x !== null) {
+                                        label += context.parsed.x;
+                                    }
+                                    return label;
+                                }
+                            }
+                        }
+                    },
+                    scales: {
+                        x: { beginAtZero: true }
+                    }
+                }
+            });
+        }
+
+        // --- Stock Management Functions ---
+
+        async function addProduct(product) {
+            try {
+                const existingProduct = productData.find(p => p.id === product.id);
+                if (existingProduct) {
+                    showMessage('Erro: Já existe um produto com este ID. Use a função de atualização de estoque.', 'error');
+                    return;
+                }
+                await setDoc(doc(productsCollectionRef, product.id), product);
+                await addMovement(product.id, product.nome, 'entrada', product.quantidade);
+                showMessage('Produto adicionado com sucesso!', 'success');
+            } catch (e) {
+                showMessage(`Erro ao adicionar produto: ${e.message}`, 'error');
+                console.error("Erro ao adicionar produto:", e);
+            }
+        }
+
+        async function updateProductQuantity(productId, quantity, type) {
+            try {
+                const productRef = doc(productsCollectionRef, productId);
+                const productSnap = await getDoc(productRef);
+
+                if (!productSnap.exists()) {
+                    showMessage('Produto não encontrado.', 'error');
+                    return;
+                }
+
+                const currentQty = productSnap.data().quantidade;
+                const productName = productSnap.data().nome;
+                let newQty = currentQty;
+                let updateField = '';
+
+                if (type === 'entrada') {
+                    newQty += quantity;
+                    updateField = 'ultimaEntrada';
+                } else if (type === 'saida') {
+                    if (currentQty < quantity) {
+                        showMessage('Quantidade de saída maior que o estoque atual.', 'error');
+                        return;
+                    }
+                    newQty -= quantity;
+                    updateField = 'ultimaSaida';
+                }
+
+                await updateDoc(productRef, {
+                    quantidade: newQty,
+                    [updateField]: new Date().toISOString().split('T')[0]
+                });
+                await addMovement(productId, productName, type, quantity);
+                showMessage('Estoque atualizado com sucesso!', 'success');
+                selectedProductForUpdate = null;
+                document.getElementById('productDetails').classList.add('hidden');
+                document.getElementById('updateStockForm').classList.add('hidden');
+                document.getElementById('updateSearchInput').value = '';
+            } catch (e) {
+                showMessage(`Erro ao atualizar estoque: ${e.message}`, 'error');
+                console.error("Erro ao atualizar estoque:", e);
+            }
+        }
+
+        async function addMovement(productId, productName, type, quantity) {
+            try {
+                await addDoc(movementsCollectionRef, {
+                    productId: productId,
+                    productName: productName,
+                    type: type,
+                    quantity: quantity,
+                    timestamp: new Date().toISOString()
+                });
+            } catch (e) {
+                showMessage(`Erro ao registrar movimentação: ${e.message}`, 'error');
+                console.error("Erro ao registrar movimentação:", e);
+            }
+        }
+
+        async function renderMovementsTable(filteredMovements = movementData) {
+            const movementsTbody = document.getElementById('movementsTbody');
+            movementsTbody.innerHTML = '';
+
+            if (filteredMovements.length === 0) {
+                movementsTbody.innerHTML = `<tr><td colspan="5" class="px-6 py-4 text-center text-gray-500">Nenhuma movimentação encontrada para o período.</td></tr>`;
+                return;
+            }
+
+            filteredMovements.forEach(m => {
+                const date = new Date(m.timestamp).toLocaleDateString('pt-BR');
+                const time = new Date(m.timestamp).toLocaleTimeString('pt-BR');
+                const row = `
+                    <tr class="border-b hover:bg-gray-50">
+                        <td class="px-6 py-4 whitespace-nowrap">${date} ${time}</td>
+                        <td class="px-6 py-4">${m.productId}</td>
+                        <td class="px-6 py-4">${m.productName}</td>
+                        <td class="px-6 py-4">${m.type === 'entrada' ? 'Entrada' : 'Saída'}</td>
+                        <td class="px-6 py-4 text-right">${m.quantity}</td>
+                    </tr>
+                `;
+                movementsTbody.innerHTML += row;
+            });
+        }
+
+        // --- Event Listeners ---
+
+        document.addEventListener('DOMContentLoaded', async () => {
+            await initializeFirebase();
+
+            document.getElementById('searchInput').addEventListener('input', renderTable);
+            document.getElementById('categoryFilter').addEventListener('change', renderTable);
+            document.getElementById('statusFilter').addEventListener('change', renderTable);
+            
+            document.querySelectorAll('th[data-sort]').forEach(th => {
+                th.addEventListener('click', () => {
+                    const key = th.dataset.sort;
+                    if (sortState.key === key) {
+                        sortState.order = sortState.order === 'asc' ? 'desc' : 'asc';
+                    } else {
+                        sortState.key = key;
+                        sortState.order = 'asc';
+                    }
+                    renderTable();
+                });
+            });
+
+            // Tab Navigation
+            const dashboardTab = document.getElementById('dashboardTab');
+            const manageStockTab = document.getElementById('manageStockTab');
+            const dashboardSection = document.getElementById('dashboardSection');
+            const manageStockSection = document.getElementById('manageStockSection');
+
+            dashboardTab.addEventListener('click', () => {
+                dashboardTab.classList.add('active');
+                manageStockTab.classList.remove('active');
+                dashboardSection.classList.remove('hidden');
+                manageStockSection.classList.add('hidden');
+            });
+
+            manageStockTab.addEventListener('click', () => {
+                manageStockTab.classList.add('active');
+                dashboardTab.classList.remove('active');
+                manageStockSection.classList.remove('hidden');
+                dashboardSection.classList.add('hidden');
+            });
+
+            // Add Product Form Submission
+            document.getElementById('addProductForm').addEventListener('submit', async (e) => {
+                e.preventDefault();
+                const newProduct = {
+                    id: document.getElementById('newProductId').value.trim(),
+                    nome: document.getElementById('newProductName').value.trim(),
+                    categoria: document.getElementById('newProductCategory').value.trim(),
+                    fornecedor: document.getElementById('newProductSupplier').value.trim(),
+                    custo: parseFloat(document.getElementById('newProductCost').value),
+                    minimo: parseInt(document.getElementById('newProductMin').value),
+                    quantidade: parseInt(document.getElementById('newProductQty').value),
+                    ultimaEntrada: new Date().toISOString().split('T')[0],
+                    ultimaSaida: ''
+                };
+
+                if (newProduct.id && newProduct.nome && newProduct.categoria && !isNaN(newProduct.custo) && !isNaN(newProduct.minimo) && !isNaN(newProduct.quantidade)) {
+                    await addProduct(newProduct);
+                    e.target.reset();
+                } else {
+                    showMessage('Por favor, preencha todos os campos obrigatórios para o novo produto.', 'error');
+                }
+            });
+
+            // Search Product for Update
+            document.getElementById('searchProductBtn').addEventListener('click', () => {
+                const searchTerm = document.getElementById('updateSearchInput').value.trim().toLowerCase();
+                selectedProductForUpdate = productData.find(p => p.id.toLowerCase() === searchTerm || p.nome.toLowerCase().includes(searchTerm));
+
+                const productDetailsDiv = document.getElementById('productDetails');
+                const updateStockForm = document.getElementById('updateStockForm');
+
+                if (selectedProductForUpdate) {
+                    document.getElementById('selectedProductId').textContent = selectedProductForUpdate.id;
+                    document.getElementById('selectedProductName').textContent = selectedProductForUpdate.nome;
+                    document.getElementById('selectedProductQty').textContent = selectedProductForUpdate.quantidade;
+                    productDetailsDiv.classList.remove('hidden');
+                    updateStockForm.classList.remove('hidden');
+                } else {
+                    showMessage('Produto não encontrado. Verifique o ID ou Nome.', 'error');
+                    productDetailsDiv.classList.add('hidden');
+                    updateStockForm.classList.add('hidden');
+                }
+            });
+
+            // Update Stock Form Submission
+            document.getElementById('updateStockForm').addEventListener('submit', async (e) => {
+                e.preventDefault();
+                if (!selectedProductForUpdate) {
+                    showMessage('Nenhum produto selecionado para atualização.', 'error');
+                    return;
+                }
+
+                const quantity = parseInt(document.getElementById('updateQuantity').value);
+                const type = document.getElementById('updateType').value;
+
+                if (isNaN(quantity) || quantity <= 0) {
+                    showMessage('Por favor, insira uma quantidade válida e positiva.', 'error');
+                    return;
+                }
+
+                await updateProductQuantity(selectedProductForUpdate.id, quantity, type);
+                e.target.reset();
+            });
+
+            // Filter Movements by Date
+            document.getElementById('filterMovementsBtn').addEventListener('click', () => {
+                const startDate = document.getElementById('startDate').value;
+                const endDate = document.getElementById('endDate').value;
+
+                let filteredMovements = movementData;
+
+                if (startDate) {
+                    filteredMovements = filteredMovements.filter(m => new Date(m.timestamp) >= new Date(startDate));
+                }
+                if (endDate) {
+                    // Add one day to endDate to include movements from the end date itself
+                    const adjustedEndDate = new Date(endDate);
+                    adjustedEndDate.setDate(adjustedEndDate.getDate() + 1);
+                    filteredMovements = filteredMovements.filter(m => new Date(m.timestamp) < adjustedEndDate);
+                }
+                renderMovementsTable(filteredMovements);
+            });
+        });
+    </script>
+</body>
+</html>
